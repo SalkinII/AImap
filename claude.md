@@ -25,10 +25,10 @@ flowchart LR
 ### Stage 1: Input & Registry
 **Nodes:** Read Binary Files → Spreadsheet File → Code (registry init)
 
-- Batch read CSV files from folder
+- Batch read CSV files from `/data/csv` (mapped from `.context/csv-data/`)
 - Parse to JSON arrays (column names as keys)
 - Detect FK relationships via shared columns
-- Load OpenEHR templates (OPT/Web Template JSON)
+- Load OpenEHR templates from `/data/templates` (mapped from `.context/n8n/templates/`, Web Template JSON `.t.json` preferred)
 - Build registry: `{template_id → structure + semantic_tags}`
 
 ### Stage 2: Semantic Analysis (ARQ)
@@ -100,7 +100,7 @@ flowchart LR
 
 ### Create EHR
 ```
-POST http://localhost:8080/ehrbase/rest/openehr/v1/ehr
+POST http://localhost:8081/ehrbase/rest/openehr/v1/ehr
 Content-Type: application/json
 
 {
@@ -116,7 +116,7 @@ Content-Type: application/json
 
 ### Commit Composition
 ```
-POST http://localhost:8080/ehrbase/rest/openehr/v1/ehr/{ehr_id}/composition
+POST http://localhost:8081/ehrbase/rest/openehr/v1/ehr/{ehr_id}/composition
   ?templateId={template_id}&format=STRUCTURED
 Content-Type: application/json
 
@@ -169,8 +169,20 @@ Content-Type: application/json
 
 ## Docker Setup
 
-**n8n:** `docker volume create n8n_data && docker run -d --rm --name n8n -p 5678:5678 -v n8n_data:/home/node/.n8n docker.n8n.io/n8nio/n8n`  
-**Note:** PowerShell uses backticks (`` ` ``) for line continuation. Use `-d` for background services. Access UI at `http://localhost:5678`.
+**Option 1: Docker Compose (recommended)**
+```powershell
+docker-compose up -d
+```
+All services (n8n, EHRBase, PostgreSQL) start together with proper dependencies and health checks.
+
+**Option 2: Manual Docker commands**
+**n8n:** `docker run -d --rm --name n8n -p 5678:5678 -v ${PWD}/n8n:/home/node/.n8n docker.n8n.io/n8nio/n8n`  
+**EHRBase:** `docker network create ehrbase-net && docker run -d --name ehrbase-postgres --network ehrbase-net -e POSTGRES_PASSWORD=postgres -p 5435:5432 ehrbase/ehrbase-postgres:13.4.v2 && docker run -d --name ehrbase --network ehrbase-net -e DB_URL=jdbc:postgresql://ehrbase-postgres:5432/ehrbase -e DB_USER=ehrbase -e DB_PASS=ehrbase -e DB_USER_ADMIN=ehrbase -e DB_PASS_ADMIN=ehrbase -e SERVER_NODENAME=local.ehrbase.org -p 8081:8080 -v ${PWD}/.context/ehrbase:/opt/ehrbase/data ehrbase/ehrbase`
+
+**Access:**
+- n8n UI: `http://localhost:5678`
+- EHRBase API: `http://localhost:8081/ehrbase` (Swagger: `/swagger-ui.html`)
+- PostgreSQL: `localhost:5435` (host port, avoids conflict with other instances)
 
 ---
 
@@ -194,6 +206,14 @@ Content-Type: application/json
 - FK resolution preserves parent-child relationships
 - Validation failures trigger refinement, not silent skips
 - Every composition traces to source CSV rows
+
+---
+
+## Template Management
+
+**Location:** `.context/n8n/templates/` (Web Template JSON `.t.json` format)  
+**Sources:** See `.context/template-download-guide.md` for download instructions  
+**Current:** `vg_BloodPressure.v1.0.1.t.json` (vitagroupag)
 
 ---
 
