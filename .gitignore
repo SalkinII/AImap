@@ -1,0 +1,27 @@
+# Internal context/planning documents
+.context/
+
+# Node.js (for custom n8n nodes if developed)
+node_modules/
+npm-debug.log*
+
+# Python (if scripts needed)
+.venv/
+__pycache__/
+*.py[cod]
+
+# IDE
+.idea/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+.DS_Store
+
+# n8n local data (if mounted)
+.n8n/
+
+# Environment variables
+.env
+.env.local
