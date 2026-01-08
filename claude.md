@@ -167,6 +167,13 @@ Content-Type: application/json
 
 ---
 
+## Docker Setup
+
+**n8n:** `docker volume create n8n_data && docker run -d --rm --name n8n -p 5680:5680 -v n8n_data:/home/node/.n8n docker.n8n.io/n8nio/n8n`  
+**Note:** PowerShell uses backticks (`` ` ``) for line continuation. Use `-d` for background services.
+
+---
+
 ## Implementation Order
 
 1. [ ] Docker setup (n8n + EHRBase)
