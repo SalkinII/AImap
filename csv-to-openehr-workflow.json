@@ -1,0 +1,407 @@
+{
+  "name": "CSV to OpenEHR Pipeline",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "start",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "path": "={{ $env.CSV_INPUT_FOLDER }}",
+        "options": {}
+      },
+      "id": "read_csv_files",
+      "name": "Read CSV Files",
+      "type": "n8n-nodes-base.readBinaryFiles",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "parse_csv",
+      "name": "Parse CSV to JSON",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Extract metadata from CSV\nconst fileName = $input.item.binary.data.fileName;\nconst data = $input.item.json.data;\n\nreturn {\n  json: {\n    table_name: fileName.replace('.csv', ''),\n    columns: Object.keys(data[0] || {}),\n    row_count: data.length,\n    sample_row: data[0],\n    all_data: data\n  }\n};"
+      },
+      "id": "extract_metadata",
+      "name": "Extract Table Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.TEMPLATE_REPO_URL }}",
+        "options": {}
+      },
+      "id": "load_templates",
+      "name": "Load OpenEHR Templates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [650, 500]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Build template registry\nconst templates = $input.item.json;\nconst registry = {};\n\nfor (const tmpl of templates) {\n  registry[tmpl.template_id] = {\n    id: tmpl.template_id,\n    archetypes: tmpl.archetypes || [],\n    concepts: tmpl.semantic_concepts || [],\n    structure: tmpl\n  };\n}\n\nreturn {\n  json: { template_registry: registry }\n};"
+      },
+      "id": "build_registry",
+      "name": "Build Template Registry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 500]
+    },
+    {
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "={{ $env.ARQ_MODEL || 'claude-sonnet-4-20250514' }}"
+            },
+            {
+              "name": "max_tokens",
+              "value": "1000"
+            },
+            {
+              "name": "messages",
+              "value": "={{ [{\"role\": \"user\", \"content\": JSON.stringify({\n  \"current_context\": \"Table: \" + $json.table_name + \", Columns: \" + JSON.stringify($json.columns),\n  \"active_guideline\": \"Identify clinical domain and semantic type for each column. Return JSON only.\",\n  \"relevant_constraints\": [\"Must map to openEHR archetypes\", \"Preserve relational integrity\"],\n  \"next_step\": \"Classify columns with: {column_name: {semantic_concept, archetype_match, confidence}}\"\n})}] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "arq_semantic_analysis",
+      "name": "ARQ Semantic Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Parse ARQ response and match to templates\nconst arqResponse = $input.item.json.content[0].text;\nconst classifications = JSON.parse(arqResponse);\nconst registry = $('Build Template Registry').item.json.template_registry;\n\n// Score templates based on column matches\nconst scores = {};\nfor (const [tmplId, tmpl] of Object.entries(registry)) {\n  let score = 0;\n  for (const [col, classif] of Object.entries(classifications)) {\n    if (tmpl.concepts.includes(classif.semantic_concept)) {\n      score += classif.confidence;\n    }\n  }\n  scores[tmplId] = score;\n}\n\n// Select best template\nconst bestTemplate = Object.keys(scores).reduce((a, b) => \n  scores[a] > scores[b] ? a : b\n);\n\nreturn {\n  json: {\n    table_name: $json.table_name,\n    selected_template: bestTemplate,\n    column_mappings: classifications,\n    confidence_score: scores[bestTemplate]\n  }\n};"
+      },
+      "id": "template_matcher",
+      "name": "Template Matcher",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Detect foreign keys across tables\nconst allTables = $('Extract Table Metadata').all();\nconst joinGraph = [];\n\nfor (let i = 0; i < allTables.length; i++) {\n  for (let j = i + 1; j < allTables.length; j++) {\n    const table1 = allTables[i].json;\n    const table2 = allTables[j].json;\n    \n    // Find shared columns (potential FKs)\n    const shared = table1.columns.filter(c => table2.columns.includes(c));\n    \n    if (shared.length > 0) {\n      joinGraph.push({\n        parent_table: table1.table_name,\n        child_table: table2.table_name,\n        join_columns: shared\n      });\n    }\n  }\n}\n\nreturn {\n  json: { join_graph: joinGraph }\n};"
+      },
+      "id": "fk_resolution",
+      "name": "FK Resolution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1450, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Denormalize data based on join graph\nconst allTables = $('Extract Table Metadata').all();\nconst joinGraph = $input.item.json.join_graph;\nconst denormalized = [];\n\n// Simple join logic (extend as needed)\nfor (const join of joinGraph) {\n  const parent = allTables.find(t => t.json.table_name === join.parent_table);\n  const child = allTables.find(t => t.json.table_name === join.child_table);\n  \n  if (parent && child) {\n    const parentData = parent.json.all_data;\n    const childData = child.json.all_data;\n    const joinCol = join.join_columns[0];\n    \n    for (const pRow of parentData) {\n      const matches = childData.filter(c => c[joinCol] === pRow[joinCol]);\n      denormalized.push({\n        parent_table: join.parent_table,\n        child_table: join.child_table,\n        merged_data: { ...pRow, child_records: matches }\n      });\n    }\n  }\n}\n\nreturn denormalized.map(d => ({ json: d }));"
+      },
+      "id": "denormalize",
+      "name": "Denormalize Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "={{ $env.ARQ_MODEL || 'claude-sonnet-4-20250514' }}"
+            },
+            {
+              "name": "max_tokens",
+              "value": "2000"
+            },
+            {
+              "name": "messages",
+              "value": "={{ [{\"role\": \"user\", \"content\": JSON.stringify({\n  \"current_context\": \"Template: \" + $('Template Matcher').item.json.selected_template + \", Data: \" + JSON.stringify($json.merged_data),\n  \"active_guideline\": \"Map data fields to openEHR template paths. Return JSON with path mappings.\",\n  \"template_structure\": JSON.stringify($('Build Template Registry').item.json.template_registry[$('Template Matcher').item.json.selected_template]),\n  \"next_step\": \"Return {field_name: {template_path, datatype, value}}\"\n})}] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "arq_path_mapping",
+      "name": "ARQ Path Mapping",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1850, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Build OpenEHR composition\nconst pathMappings = JSON.parse($input.item.json.content[0].text);\nconst templateId = $('Template Matcher').item.json.selected_template;\nconst data = $('Denormalize Data').item.json.merged_data;\n\nconst composition = {\n  [templateId]: {\n    language: [{\"| code\": \"en\", \"|terminology\": \"ISO_639-1\"}],\n    territory: [{\"| code\": \"EN\", \"|terminology\": \"ISO_3166-1\"}],\n    context: [{\n      start_time: [new Date().toISOString()],\n      setting: [{\"|code\": \"238\", \"|value\": \"other care\", \"|terminology\": \"openehr\"}]\n    }]\n  }\n};\n\n// Map data to paths\nfor (const [field, mapping] of Object.entries(pathMappings)) {\n  const path = mapping.template_path.split('/');\n  let current = composition[templateId];\n  \n  for (let i = 0; i < path.length - 1; i++) {\n    if (!current[path[i]]) current[path[i]] = [{}];\n    current = current[path[i]][0];\n  }\n  \n  current[path[path.length - 1]] = [mapping.value];\n}\n\nreturn {\n  json: {\n    template_id: templateId,\n    composition: composition,\n    source_table: $('Denormalize Data').item.json.parent_table\n  }\n};"
+      },
+      "id": "build_composition",
+      "name": "Build Composition",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2050, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.EHRBASE_URL }}/rest/openehr/v1/ehr",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "_type",
+              "value": "EHR_STATUS"
+            },
+            {
+              "name": "subject",
+              "value": "={{ {\"external_ref\": {\"id\": {\"value\": $json.source_table + \"_\" + Date.now()}, \"namespace\": \"local_csv_import\"}} }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "create_ehr",
+      "name": "Create EHR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2250, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.EHRBASE_URL }}/rest/openehr/v1/ehr/{{ $json.ehr_id.value }}/composition?templateId={{ $('Build Composition').item.json.template_id }}&format=STRUCTURED",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Build Composition').item.json.composition }}",
+        "options": {}
+      },
+      "id": "commit_composition",
+      "name": "Commit Composition",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2450, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Build audit record\nconst timestamp = new Date().toISOString();\nconst compositionUid = $input.item.json.compositionUid || 'FAILED';\nconst status = $input.item.json.compositionUid ? 'SUCCESS' : 'FAILED';\n\nreturn {\n  json: {\n    timestamp: timestamp,\n    source_table: $('Build Composition').item.json.source_table,\n    template_id: $('Build Composition').item.json.template_id,\n    ehr_id: $('Create EHR').item.json.ehr_id.value,\n    composition_uid: compositionUid,\n    status: status,\n    error: $input.item.json.error || null\n  }\n};"
+      },
+      "id": "build_audit",
+      "name": "Build Audit Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2650, 300]
+    },
+    {
+      "parameters": {
+        "operation": "toFile",
+        "fileFormat": "csv",
+        "options": {
+          "fileName": "audit_{{ $now.format('YYYYMMDD_HHmmss') }}.csv"
+        }
+      },
+      "id": "export_audit",
+      "name": "Export Audit Trail",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 2,
+      "position": [2850, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read CSV Files",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Load OpenEHR Templates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CSV Files": {
+      "main": [
+        [
+          {
+            "node": "Parse CSV to JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CSV to JSON": {
+      "main": [
+        [
+          {
+            "node": "Extract Table Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Table Metadata": {
+      "main": [
+        [
+          {
+            "node": "ARQ Semantic Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load OpenEHR Templates": {
+      "main": [
+        [
+          {
+            "node": "Build Template Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ARQ Semantic Analysis": {
+      "main": [
+        [
+          {
+            "node": "Template Matcher",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Template Matcher": {
+      "main": [
+        [
+          {
+            "node": "FK Resolution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FK Resolution": {
+      "main": [
+        [
+          {
+            "node": "Denormalize Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Denormalize Data": {
+      "main": [
+        [
+          {
+            "node": "ARQ Path Mapping",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ARQ Path Mapping": {
+      "main": [
+        [
+          {
+            "node": "Build Composition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Composition": {
+      "main": [
+        [
+          {
+            "node": "Create EHR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create EHR": {
+      "main": [
+        [
+          {
+            "node": "Commit Composition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit Composition": {
+      "main": [
+        [
+          {
+            "node": "Build Audit Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Audit Record": {
+      "main": [
+        [
+          {
+            "node": "Export Audit Trail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2026-01-08T00:00:00.000Z",
+  "versionId": "1"
+}

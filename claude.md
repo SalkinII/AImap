@@ -1,6 +1,6 @@
 # CSV to OpenEHR via n8n - Technical Spec
 
-**Stack:** n8n (Docker:5680) + ARQ + EHRBase  
+**Stack:** n8n (Docker:5678) + ARQ + EHRBase  
 **Data:** Anonymous/synthetic - no PHI constraints
 
 ---
@@ -169,8 +169,8 @@ Content-Type: application/json
 
 ## Docker Setup
 
-**n8n:** `docker volume create n8n_data && docker run -d --rm --name n8n -p 5680:5680 -v n8n_data:/home/node/.n8n docker.n8n.io/n8nio/n8n`  
-**Note:** PowerShell uses backticks (`` ` ``) for line continuation. Use `-d` for background services.
+**n8n:** `docker volume create n8n_data && docker run -d --rm --name n8n -p 5678:5678 -v n8n_data:/home/node/.n8n docker.n8n.io/n8nio/n8n`  
+**Note:** PowerShell uses backticks (`` ` ``) for line continuation. Use `-d` for background services. Access UI at `http://localhost:5678`.
 
 ---
 
