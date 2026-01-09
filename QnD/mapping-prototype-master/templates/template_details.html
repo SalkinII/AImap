@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}Template Details - openEHR Mapping Engine{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/template_details.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="details-container">
+    <div class="details-header">
+        <div>
+            <h2 id="template-title"></h2>
+            <p id="template-description" class="template-description"></p>
+        </div>
+        <div class="button-group">
+            <button id="export-btn" class="btn btn-secondary">📥 Export Config</button>
+            <a href="/" class="btn btn-outline">← Back</a>
+        </div>
+    </div>
+
+    <div class="loading" id="loading-indicator">
+        <div class="spinner"></div>
+        <p>Generating mappings...</p>
+    </div>
+
+    <div id="details-content" class="hidden">
+        <div class="details-grid">
+            <!-- Left Column: SQL View -->
+            <div class="column">
+                <div class="card">
+                    <h3>SQL View</h3>
+                    <div class="sql-view">
+                        <p class="view-name" id="view-name"></p>
+                        <p id="view-description" class="view-description"></p>
+                        <pre id="sql-code" class="sql-code"><code></code></pre>
+                        <button class="btn btn-small" onclick="copySql()">Copy SQL</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>SQL Columns</h3>
+                    <div id="sql-columns" class="columns-list"></div>
+                </div>
+            </div>
+
+            <!-- Right Column: Mappings and Code -->
+            <div class="column">
+                <div class="card">
+                    <h3>openEHR Data Points</h3>
+                    <div id="openehr-datapoints" class="datapoints-list"></div>
+                </div>
+
+                <div class="card">
+                    <h3>Mappings & Generated Code</h3>
+                    <div id="mappings-container" class="mappings-container"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal for full code view -->
+<div id="code-modal" class="modal hidden">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3>Generated Python Method</h3>
+            <button class="modal-close" onclick="closeCodeModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <pre id="full-code"><code></code></pre>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-primary" onclick="copyFullCode()">Copy Code</button>
+            <button class="btn btn-outline" onclick="closeCodeModal()">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Toast notification -->
+<div id="toast" class="toast hidden"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/template_details.js') }}"></script>
+{% endblock %}
